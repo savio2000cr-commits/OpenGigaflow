@@ -1285,11 +1285,13 @@ def train(env_name, args=None, vecenv=None, policy=None, logger=None):
     args = args or load_config(env_name)
 
     # fine-tuning keeps the checkpoint's network and observation layout; rewards, maps and sim mode are this run's
+    checkpoint_config = None
     if args["load_model_path"]:
         config_yaml_path = os.path.join(drive_benchmark.resolve_run_dir(args["load_model_path"]), "config.yaml")
         if os.path.exists(config_yaml_path):
             print(f"Found config.yaml at {config_yaml_path}. Merging with defaults...")
             yaml_config = drive_arch.load_checkpoint_config(config_yaml_path)
+            checkpoint_config = yaml_config
             if isinstance(yaml_config.get("policy"), dict):
                 args["policy"].update(yaml_config["policy"])
             if isinstance(yaml_config.get("env"), dict):
@@ -1305,6 +1307,14 @@ def train(env_name, args=None, vecenv=None, policy=None, logger=None):
 
     args = normalize_opengigaflow_config(args, "training")
     validate_opengigaflow_config(args, "training")
+    if checkpoint_config is not None:
+        try:
+            drive_arch.verify_reward_obs_normalization(checkpoint_config, args["env"]["conditioning_speed_scale"])
+        except ValueError as exc:
+            raise opengigaflow.APIUsageError(f"Cannot fine-tune {args['load_model_path']}: {exc}") from exc
+    args[drive_arch.REWARD_OBS_NORMALIZATION_KEY] = drive_arch.reward_obs_normalization(
+        args["env"]["conditioning_speed_scale"]
+    )
     if vecenv is None:
         validate_opengigaflow_resources(args, "training")
 
@@ -1469,6 +1479,7 @@ def eval(
         benchmark_config_path, selected_benchmarks, eval_config["map_dir"], eval_config["num_scenarios"]
     )
     base_args, checkpoint_config_path = drive_benchmark.load_checkpoint_architecture(args)
+    checkpoint_config = drive_arch.load_checkpoint_config(checkpoint_config_path)
     base_args["env"]["eval_training_render"] = eval_training_render
 
     if report_to_wandb:
@@ -1492,6 +1503,10 @@ def eval(
             environment_config,
             cli_overrides,
         )
+        try:
+            drive_arch.verify_reward_obs_normalization(checkpoint_config, run_args["env"]["conditioning_speed_scale"])
+        except ValueError as exc:
+            raise opengigaflow.APIUsageError(f"Cannot evaluate {base_args['load_model_path']}: {exc}") from exc
         render_scenarios = eval_config["render_scenarios"] or run_args["env"]["eval_training_render"]
         if scenario_offset:
             if run_args["env"]["simulation_mode"] == "replay":

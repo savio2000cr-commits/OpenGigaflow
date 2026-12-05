@@ -3,8 +3,10 @@
 import inspect
 from pathlib import Path
 
+import numpy as np
 import yaml
 
+from opengigaflow.ocean.drive import binding
 from opengigaflow.ocean.drive.drive import Drive
 
 
@@ -118,6 +120,106 @@ def load_checkpoint_config(config_path):
         return drop_retired_settings(yaml.safe_load(config_file))
 
 
+REWARD_OBS_NORMALIZATION_KEY = "reward_obs_normalization"
+# REWARD_BOUNDS of the v1.0.0 release: checkpoints saved before REWARD_OBS_NORMALIZATION_KEY existed were trained on it
+V1_0_0_REWARD_BOUNDS_MIN = (
+    2.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    2.5e-4,
+    0.0,
+    2.5e-4,
+    -0.5,
+    0.0,
+    2.5e-4,
+    0.0,
+    0.0,
+    0.0,
+    0.8,
+    0.8,
+    0.666,
+    0.666,
+)
+V1_0_0_REWARD_BOUNDS_MAX = (
+    12.0,
+    20.0,
+    3.0,
+    3.0,
+    0.1,
+    2.5e-2,
+    1.0,
+    7.5e-3,
+    0.5,
+    5e-3,
+    7.5e-3,
+    1.0,
+    5e-5,
+    0.1,
+    1.25,
+    1.25,
+    1.5,
+    1.5,
+)
+
+
+def reward_obs_normalization(conditioning_speed_scale):
+    """The reward-conditioning observation mapping of this build: REWARD_BOUNDS plus the C_vel scale that replaces
+    REWARD_COEF_SPEED's bounds."""
+    return {
+        "bounds_min": [float(value) for value in binding.REWARD_BOUNDS_MIN],
+        "bounds_max": [float(value) for value in binding.REWARD_BOUNDS_MAX],
+        "conditioning_speed_scale": float(conditioning_speed_scale),
+    }
+
+
+def verify_reward_obs_normalization(checkpoint_config, conditioning_speed_scale):
+    """Raise when a reward-conditioned checkpoint was trained on a different coefficient observation mapping than
+    this build with this run's conditioning_speed_scale would feed it."""
+    checkpoint_env = checkpoint_config.get("env") or {}
+    if not checkpoint_env.get("reward_conditioning"):
+        return
+    saved = checkpoint_config.get(REWARD_OBS_NORMALIZATION_KEY)
+    source = "saved with the checkpoint"
+    if saved is None:
+        if "conditioning_speed_scale" not in checkpoint_env:
+            raise ValueError(
+                f"checkpoint config has neither {REWARD_OBS_NORMALIZATION_KEY} nor env.conditioning_speed_scale; "
+                "its reward-conditioning observation mapping is unknown"
+            )
+        saved = {
+            "bounds_min": V1_0_0_REWARD_BOUNDS_MIN,
+            "bounds_max": V1_0_0_REWARD_BOUNDS_MAX,
+            "conditioning_speed_scale": checkpoint_env["conditioning_speed_scale"],
+        }
+        source = "legacy checkpoint, assumed v1.0.0 REWARD_BOUNDS"
+    current = reward_obs_normalization(conditioning_speed_scale)
+    for key in ("bounds_min", "bounds_max"):
+        saved_values = np.asarray(saved.get(key), dtype=np.float32)
+        current_values = np.asarray(current[key], dtype=np.float32)
+        if saved_values.shape != current_values.shape:
+            raise ValueError(
+                f"reward observation {key} ({source}) has {saved_values.size} coefficients, this build "
+                f"{current_values.size}"
+            )
+        mismatched_idx = np.flatnonzero(saved_values != current_values)
+        if mismatched_idx.size:
+            coef_idx = int(mismatched_idx[0])
+            raise ValueError(
+                f"reward observation {key}[{coef_idx}] is {saved_values[coef_idx]} ({source}) but "
+                f"{current_values[coef_idx]} in this build's REWARD_BOUNDS; the checkpoint would see shifted "
+                "conditioning inputs"
+            )
+    saved_scale = np.float32(saved.get("conditioning_speed_scale"))
+    if saved_scale != np.float32(current["conditioning_speed_scale"]):
+        raise ValueError(
+            f"env.conditioning_speed_scale is {current['conditioning_speed_scale']} but the checkpoint was trained "
+            f"with {float(saved_scale)} ({source}); it normalizes the C_vel observation, set "
+            f"env.conditioning_speed_scale={float(saved_scale)}"
+        )
+
+
 # eval_mode's semantics, which the co-sim cannot enter: its scenario batching needs a full agent pool
 COSIM_EVAL_OVERRIDES = {
     "cosim_eval_semantics": True,
@@ -131,4 +233,7 @@ def shadow_env_kwargs(cfg, overrides=None):
     COSIM_EVAL_OVERRIDES < overrides (the co-sim's structural keys)."""
     accepted = set(inspect.signature(Drive.__init__).parameters)
     adopted = {k: v for k, v in ((cfg or {}).get("env") or {}).items() if k in accepted}
-    return {**adopted, **CLEAN_EVAL_OVERRIDES, **COSIM_EVAL_OVERRIDES, **(overrides or {})}
+    env_kwargs = {**adopted, **CLEAN_EVAL_OVERRIDES, **COSIM_EVAL_OVERRIDES, **(overrides or {})}
+    default_speed_scale = inspect.signature(Drive.__init__).parameters["conditioning_speed_scale"].default
+    verify_reward_obs_normalization(cfg or {}, env_kwargs.get("conditioning_speed_scale", default_speed_scale))
+    return env_kwargs

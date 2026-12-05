@@ -103,6 +103,22 @@ Each range must lie inside its `REWARD_BOUNDS` interval, which also normalizes t
 existing checkpoints see the same input scale. Pinned coefficients (`goal_speed`, `velocity`, `timestep`) and the
 mixed-uniform conditioning scales (`throttle`, `steer`, `acc`, `speed`) cannot be overridden.
 
+Each run's `config.yaml` records `reward_obs_normalization` (`REWARD_BOUNDS` and the `conditioning_speed_scale` that
+normalizes C_vel). Fine-tuning, evaluation and the co-sims refuse a reward-conditioned checkpoint whose mapping differs
+from the current build and config. Checkpoints saved before this record, like the 1.0.0 weights, are accepted only
+while `REWARD_BOUNDS` equals the 1.0.0 table and `conditioning_speed_scale` equals the value in their `config.yaml`.
+
+`scripts/ablation/reward_range_ablation.sh` runs the matched-seed collision and offroad U(0,3) vs U(1,3) ablation
+at equal steps, evaluates each run on `selfplay_fast` (whose fixed vector lies inside every arm's range), and
+writes coefficient-binned crash attribution (`scripts/ablation/crash_attribution.py`) next to each checkpoint:
+
+```bash
+DRY_RUN=1 TOTAL_TIMESTEPS=2000000000 scripts/ablation/reward_range_ablation.sh
+```
+
+Background and protocol: [reward randomization in driving RL](docs/research/Reward_randomization_in_driving_RL.md)
+and [LLM-driven reward weight tuning](docs/research/LLM_driven_reward_weight_tuning.md).
+
 8-GPU server:
 
 ```bash

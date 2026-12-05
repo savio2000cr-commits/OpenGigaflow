@@ -433,6 +433,7 @@ class OpenGigaFlowConfig:
     # Absent from the YAML; normalization materializes these defaults.
     no_model_upload: bool = False
     git: dict | None = None
+    reward_obs_normalization: dict | None = None
 
 
 def normalize_opengigaflow_config(config, context="load"):

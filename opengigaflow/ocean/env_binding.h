@@ -385,6 +385,10 @@ static PyObject *vec_get_obs_html_frame(PyObject *self, PyObject *args) {
         PyErr_SetString(PyExc_ValueError, "coefs_f32 must have NUM_REWARD_COEFS fields");
         return NULL;
     }
+    if (agent_i32_fields != AGENT_I32_FIELDS) {
+        PyErr_SetString(PyExc_ValueError, "agent_i32 must have AGENT_I32_FIELDS fields");
+        return NULL;
+    }
 
     for (int e = 0; e < env_count; e++) {
         Drive *drive = vec->envs[e];
@@ -421,6 +425,7 @@ static PyObject *vec_get_obs_html_frame(PyObject *self, PyObject *args) {
             agent_i32[i32_base + 7] = -1;
             agent_i32[i32_base + 8] = a->partner_blindness_counter > 0;
             agent_i32[i32_base + 9] = a->phantom_braking_counter > 0;
+            agent_i32[i32_base + AGENT_I32_COLLISION_PARTNER_IDX] = a->first_collision_partner_idx;
 
             memcpy(&metrics_f32[metrics_base], a->metrics_array, sizeof(float) * NUM_METRICS);
             memcpy(&coefs_f32[(e * agent_cap + i) * coef_fields], a->reward_coefs, sizeof(float) * NUM_REWARD_COEFS);
@@ -1121,6 +1126,8 @@ PyMODINIT_FUNC PyInit_binding(void) {
     PyModule_AddIntConstant(m, "AGENT_F32_FIELDS", AGENT_F32_FIELDS);
     PyModule_AddIntConstant(m, "AGENT_F32_GOAL_RADIUS_IDX", AGENT_F32_GOAL_RADIUS_IDX);
     PyModule_AddIntConstant(m, "AGENT_I32_FIELDS", AGENT_I32_FIELDS);
+    PyModule_AddIntConstant(m, "AGENT_I32_COLLISION_PARTNER_IDX", AGENT_I32_COLLISION_PARTNER_IDX);
+    PyModule_AddIntConstant(m, "METRIC_OFFROAD_IDX", OFFROAD_IDX);
     PyModule_AddIntConstant(m, "GOAL_XY_FIELDS", GOAL_XY_FIELDS);
     PyModule_AddIntConstant(m, "METRICS_F32_FIELDS", METRICS_F32_FIELDS);
     PyModule_AddIntConstant(m, "REWARD_F32_FIELDS", REWARD_F32_FIELDS);

@@ -6,7 +6,7 @@ from opengigaflow import viz
 
 
 AGENT_F32_FIELDS = 13
-AGENT_I32_FIELDS = 10
+AGENT_I32_FIELDS = 11
 
 
 def blank_replay(frame_count, agent_cap):
