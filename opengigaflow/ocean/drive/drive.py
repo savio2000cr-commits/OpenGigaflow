@@ -12,6 +12,68 @@ LOG_MIN_AGENT_EPISODES = 1  # emit env logs as soon as any episode completed; th
 REPLAY_FRAME_KEYS = ("agent_f32", "agent_i32", "metrics_f32", "traffic_i16", "goals_f32", "rewards_f32", "coefs_f32")
 
 
+# env.reward_randomization_ranges keys: coefficients drawn from U(min, max) and kept
+UNIFORM_REWARD_COEF_IDX = {
+    "goal_radius": binding.REWARD_COEF_GOAL_RADIUS,
+    "collision": binding.REWARD_COEF_COLLISION,
+    "offroad": binding.REWARD_COEF_OFFROAD,
+    "comfort": binding.REWARD_COEF_COMFORT,
+    "lane_align": binding.REWARD_COEF_LANE_ALIGN,
+    "vel_align": binding.REWARD_COEF_VEL_ALIGN,
+    "lane_center": binding.REWARD_COEF_LANE_CENTER,
+    "center_bias": binding.REWARD_COEF_CENTER_BIAS,
+    "reverse": binding.REWARD_COEF_REVERSE,
+    "stop_line": binding.REWARD_COEF_STOP_LINE,
+    "overspeed": binding.REWARD_COEF_OVERSPEED,
+}
+NON_UNIFORM_REWARD_COEF_REASONS = {
+    "goal_speed": "is pinned to env.goal_speed under reward_randomization",
+    "velocity": "is pinned under reward_randomization",
+    "timestep": "is pinned under reward_randomization",
+    "throttle": "is sampled from the mixed-uniform X(a) with a fixed scale, not U(min, max)",
+    "steer": "is sampled from the mixed-uniform X(a) with a fixed scale, not U(min, max)",
+    "acc": "is sampled from the mixed-uniform X(a) with a fixed scale, not U(min, max)",
+    "speed": "is sampled from X(env.conditioning_speed_scale); set that instead",
+}
+
+
+def reward_sampling_ranges_from_overrides(range_overrides):
+    """Flat [min, max] list per REWARD_COEF_* index: REWARD_BOUNDS with validated per-coefficient overrides."""
+    if range_overrides is None:
+        range_overrides = {}
+    if not isinstance(range_overrides, dict):
+        raise ValueError(f"reward_randomization_ranges must be a mapping, got {type(range_overrides).__name__}")
+    sampling_min = list(binding.REWARD_BOUNDS_MIN)
+    sampling_max = list(binding.REWARD_BOUNDS_MAX)
+    for coef_name, coef_range in range_overrides.items():
+        if coef_name in NON_UNIFORM_REWARD_COEF_REASONS:
+            raise ValueError(f"reward_randomization_ranges.{coef_name} {NON_UNIFORM_REWARD_COEF_REASONS[coef_name]}")
+        if coef_name not in UNIFORM_REWARD_COEF_IDX:
+            raise ValueError(
+                f"reward_randomization_ranges has unknown coefficient '{coef_name}'; "
+                f"valid: {', '.join(sorted(UNIFORM_REWARD_COEF_IDX))}"
+            )
+        is_pair = isinstance(coef_range, (list, tuple)) and len(coef_range) == 2
+        if not is_pair or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in coef_range):
+            raise ValueError(f"reward_randomization_ranges.{coef_name} must be a [min, max] pair, got {coef_range}")
+        range_min, range_max = (float(v) for v in coef_range)
+        if not (math.isfinite(range_min) and math.isfinite(range_max)):
+            raise ValueError(f"reward_randomization_ranges.{coef_name} must be finite, got {coef_range}")
+        if range_min > range_max:
+            raise ValueError(f"reward_randomization_ranges.{coef_name} needs min <= max, got {coef_range}")
+        coef_idx = UNIFORM_REWARD_COEF_IDX[coef_name]
+        bound_min, bound_max = binding.REWARD_BOUNDS_MIN[coef_idx], binding.REWARD_BOUNDS_MAX[coef_idx]
+        # compared in float32, the precision C samples and normalizes in
+        if np.float32(range_min) < np.float32(bound_min) or np.float32(range_max) > np.float32(bound_max):
+            raise ValueError(
+                f"reward_randomization_ranges.{coef_name} {coef_range} must lie inside the observation "
+                f"normalization bounds [{bound_min:.6g}, {bound_max:.6g}] (REWARD_BOUNDS)"
+            )
+        sampling_min[coef_idx] = range_min
+        sampling_max[coef_idx] = range_max
+    return [value for coef_range in zip(sampling_min, sampling_max) for value in coef_range]
+
+
 def compute_effective_road_obs_count(max_count, dropout):
     return int(max_count * (1.0 - float(dropout)))
 
@@ -112,6 +174,7 @@ class Drive(opengigaflow.VecEnv):
         goal_source="route",
         reward_conditioning=False,
         reward_randomization=False,
+        reward_randomization_ranges=None,
         compute_eval_metrics=True,
         obs_slots_lane_n=32,
         obs_slots_boundary_n=32,
@@ -195,6 +258,7 @@ class Drive(opengigaflow.VecEnv):
         self.goal_reach_requires_speed = int(bool(goal_reach_requires_speed))
         self.reward_conditioning = reward_conditioning
         self.reward_randomization = reward_randomization
+        self.reward_sampling_ranges = reward_sampling_ranges_from_overrides(reward_randomization_ranges)
         self.compute_eval_metrics = compute_eval_metrics
         self.num_maps = num_maps
         self.reward_goal = reward_goal
@@ -600,6 +664,7 @@ class Drive(opengigaflow.VecEnv):
             "simulation_mode": self.simulation_mode,
             "reward_conditioning": self.reward_conditioning,
             "reward_randomization": self.reward_randomization,
+            "reward_sampling_ranges": self.reward_sampling_ranges,
             "compute_eval_metrics": self.compute_eval_metrics,
             "eval_mode": self.eval_mode,
             "eval_training_render": self.eval_training_render,

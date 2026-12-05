@@ -139,6 +139,8 @@ env:
   # --- Rewards ---
   reward_conditioning: true
   reward_randomization: true
+  # Per-coefficient U(min, max) inside REWARD_BOUNDS, e.g. {collision: [1.0, 3.0]}; unused without randomization
+  reward_randomization_ranges: {}
   reward_goal: 1.0
   reward_collision: 1.5
   reward_offroad: 1.5

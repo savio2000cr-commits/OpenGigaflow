@@ -1126,6 +1126,24 @@ PyMODINIT_FUNC PyInit_binding(void) {
     PyModule_AddIntConstant(m, "REWARD_F32_FIELDS", REWARD_F32_FIELDS);
     PyModule_AddIntConstant(m, "TRAFFIC_I16_FIELDS", TRAFFIC_I16_FIELDS);
     PyModule_AddIntConstant(m, "NUM_REWARD_COEFS", NUM_REWARD_COEFS);
+    PyModule_AddIntConstant(m, "REWARD_COEF_GOAL_RADIUS", REWARD_COEF_GOAL_RADIUS);
+    PyModule_AddIntConstant(m, "REWARD_COEF_GOAL_SPEED", REWARD_COEF_GOAL_SPEED);
+    PyModule_AddIntConstant(m, "REWARD_COEF_COLLISION", REWARD_COEF_COLLISION);
+    PyModule_AddIntConstant(m, "REWARD_COEF_OFFROAD", REWARD_COEF_OFFROAD);
+    PyModule_AddIntConstant(m, "REWARD_COEF_COMFORT", REWARD_COEF_COMFORT);
+    PyModule_AddIntConstant(m, "REWARD_COEF_LANE_ALIGN", REWARD_COEF_LANE_ALIGN);
+    PyModule_AddIntConstant(m, "REWARD_COEF_VEL_ALIGN", REWARD_COEF_VEL_ALIGN);
+    PyModule_AddIntConstant(m, "REWARD_COEF_LANE_CENTER", REWARD_COEF_LANE_CENTER);
+    PyModule_AddIntConstant(m, "REWARD_COEF_CENTER_BIAS", REWARD_COEF_CENTER_BIAS);
+    PyModule_AddIntConstant(m, "REWARD_COEF_VELOCITY", REWARD_COEF_VELOCITY);
+    PyModule_AddIntConstant(m, "REWARD_COEF_REVERSE", REWARD_COEF_REVERSE);
+    PyModule_AddIntConstant(m, "REWARD_COEF_STOP_LINE", REWARD_COEF_STOP_LINE);
+    PyModule_AddIntConstant(m, "REWARD_COEF_TIMESTEP", REWARD_COEF_TIMESTEP);
+    PyModule_AddIntConstant(m, "REWARD_COEF_OVERSPEED", REWARD_COEF_OVERSPEED);
+    PyModule_AddIntConstant(m, "REWARD_COEF_THROTTLE", REWARD_COEF_THROTTLE);
+    PyModule_AddIntConstant(m, "REWARD_COEF_STEER", REWARD_COEF_STEER);
+    PyModule_AddIntConstant(m, "REWARD_COEF_ACC", REWARD_COEF_ACC);
+    PyModule_AddIntConstant(m, "REWARD_COEF_SPEED", REWARD_COEF_SPEED);
     PyModule_AddIntConstant(m, "GOAL_REGEN_FINITE", GOAL_REGEN_FINITE);
     PyModule_AddIntConstant(m, "GOAL_REGEN_ROLLING", GOAL_REGEN_ROLLING);
     PyModule_AddIntConstant(m, "GOAL_SOURCE_ROUTE", GOAL_SOURCE_ROUTE);
@@ -1156,7 +1174,15 @@ PyMODINIT_FUNC PyInit_binding(void) {
     PyModule_AddIntConstant(m, "INIT_MODE_CREATE_CONTROLLABLE_TYPES", INIT_MODE_CREATE_CONTROLLABLE_TYPES);
 
     // The policy decodes discrete actions with the sim's own tables, so the two cannot drift apart
-    if (add_float_table_constant(m, "JERK_LONG", JERK_LONG, NUM_JERK_LONG_ACTIONS) < 0
+    float reward_bounds_min[NUM_REWARD_COEFS];
+    float reward_bounds_max[NUM_REWARD_COEFS];
+    for (int coef_idx = 0; coef_idx < NUM_REWARD_COEFS; coef_idx++) {
+        reward_bounds_min[coef_idx] = REWARD_BOUNDS[coef_idx].min_val;
+        reward_bounds_max[coef_idx] = REWARD_BOUNDS[coef_idx].max_val;
+    }
+    if (add_float_table_constant(m, "REWARD_BOUNDS_MIN", reward_bounds_min, NUM_REWARD_COEFS) < 0
+        || add_float_table_constant(m, "REWARD_BOUNDS_MAX", reward_bounds_max, NUM_REWARD_COEFS) < 0
+        || add_float_table_constant(m, "JERK_LONG", JERK_LONG, NUM_JERK_LONG_ACTIONS) < 0
         || add_float_table_constant(m, "JERK_LAT", JERK_LAT, NUM_JERK_LAT_ACTIONS) < 0
         || add_float_table_constant(m, "STEERING_VALUES", STEERING_VALUES, NUM_STEERING_ACTIONS) < 0) {
         Py_DECREF(m);

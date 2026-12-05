@@ -480,6 +480,36 @@ static PyObject *map_cache_release_py(
     Py_RETURN_NONE;
 }
 
+// Flat [min, max] pair per REWARD_COEF_* index; each pair must lie inside its REWARD_BOUNDS interval.
+static int unpack_reward_sampling_ranges(Drive *env, PyObject *kwargs) {
+    PyObject *ranges = PyDict_GetItemString(kwargs, "reward_sampling_ranges");
+    if (ranges == NULL || !PyList_Check(ranges) || PyList_Size(ranges) != 2 * NUM_REWARD_COEFS) {
+        PyErr_Format(
+            PyExc_ValueError,
+            "reward_sampling_ranges must be a list of %d floats (min, max per coefficient)",
+            2 * NUM_REWARD_COEFS);
+        return -1;
+    }
+    for (int coef_idx = 0; coef_idx < NUM_REWARD_COEFS; coef_idx++) {
+        double min_val = PyFloat_AsDouble(PyList_GET_ITEM(ranges, 2 * coef_idx));
+        double max_val = PyFloat_AsDouble(PyList_GET_ITEM(ranges, 2 * coef_idx + 1));
+        if (PyErr_Occurred()) {
+            return -1;
+        }
+        if (!isfinite(min_val) || !isfinite(max_val) || min_val > max_val
+            || (float) min_val < REWARD_BOUNDS[coef_idx].min_val || (float) max_val > REWARD_BOUNDS[coef_idx].max_val) {
+            PyErr_Format(
+                PyExc_ValueError,
+                "reward_sampling_ranges[%d] must be finite with min <= max inside REWARD_BOUNDS",
+                coef_idx);
+            return -1;
+        }
+        env->reward_sampling_min[coef_idx] = (float) min_val;
+        env->reward_sampling_max[coef_idx] = (float) max_val;
+    }
+    return 0;
+}
+
 static int my_init(Drive *env, PyObject *kwargs) {
     env->reward_goal = (float) unpack(kwargs, "reward_goal");
     env->reward_collision = (float) unpack(kwargs, "reward_collision");
@@ -628,6 +658,9 @@ static int my_init(Drive *env, PyObject *kwargs) {
     }
     env->reward_conditioning = (bool) unpack(kwargs, "reward_conditioning");
     env->reward_randomization = (bool) unpack(kwargs, "reward_randomization");
+    if (unpack_reward_sampling_ranges(env, kwargs) != 0) {
+        return -1;
+    }
     env->compute_eval_metrics = (bool) unpack(kwargs, "compute_eval_metrics");
     env->eval_mode = (int) unpack(kwargs, "eval_mode");
     env->obs_norm_speed_mps = (float) unpack(kwargs, "obs_norm_speed_mps");

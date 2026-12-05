@@ -82,6 +82,27 @@ opengigaflow train train.data_dir=experiments/<run> \
     train.total_timesteps=8192 train.batch_size=2048 train.minibatch_size=1024 train.bptt_horizon=16
 ```
 
+Reward randomization samples each coefficient from its `REWARD_BOUNDS` range in `opengigaflow/ocean/drive/drive.h`.
+To narrow individual ranges without rebuilding, set `env.reward_randomization_ranges` (keys: `goal_radius`,
+`collision`, `offroad`, `comfort`, `lane_align`, `vel_align`, `lane_center`, `center_bias`, `reverse`,
+`stop_line`, `overspeed`):
+
+```yaml
+env:
+  reward_randomization_ranges:
+    collision: [1.0, 3.0]  # U(1, 3) instead of U(0, 3)
+```
+
+or on the command line (`+` because the key is added to an empty mapping):
+
+```bash
+opengigaflow train train.data_dir=experiments/<run> '+env.reward_randomization_ranges.collision=[1.0,3.0]'
+```
+
+Each range must lie inside its `REWARD_BOUNDS` interval, which also normalizes the coefficient in the observation, so
+existing checkpoints see the same input scale. Pinned coefficients (`goal_speed`, `velocity`, `timestep`) and the
+mixed-uniform conditioning scales (`throttle`, `steer`, `acc`, `speed`) cannot be overridden.
+
 8-GPU server:
 
 ```bash

@@ -203,6 +203,7 @@ static int test_reward_coef_goal_speed_pinned(void) {
     Drive env = {0};
     Agent agent = {0};
     env.reward_randomization = 1;
+    set_default_reward_sampling_ranges(&env);
     env.goal_speed = 3.0f;
     rng_seed(&env.rng_state, 7);
 

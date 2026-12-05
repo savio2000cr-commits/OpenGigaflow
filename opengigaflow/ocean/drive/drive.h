@@ -230,6 +230,8 @@ struct Drive {
     float reward_overspeed;
     int reward_conditioning;
     int reward_randomization;
+    float reward_sampling_min[NUM_REWARD_COEFS]; // REWARD_BOUNDS stays the obs normalization interval
+    float reward_sampling_max[NUM_REWARD_COEFS];
     float goal_radius;
     float goal_speed;
     float min_goal_spacing;
@@ -320,6 +322,13 @@ static const RewardBound REWARD_BOUNDS[NUM_REWARD_COEFS] = {
     {0.666f, 1.5f},     // REWARD_COEF_ACC             C_acc
     {0.666f, 1.5f},     // REWARD_COEF_SPEED           C_vel
 };
+
+static inline void set_default_reward_sampling_ranges(Drive *env) {
+    for (int coef_idx = 0; coef_idx < NUM_REWARD_COEFS; coef_idx++) {
+        env->reward_sampling_min[coef_idx] = REWARD_BOUNDS[coef_idx].min_val;
+        env->reward_sampling_max[coef_idx] = REWARD_BOUNDS[coef_idx].max_val;
+    }
+}
 
 static float compute_euclidean_distance(float x1, float y1, float x2, float y2) {
     float dx = x2 - x1;
@@ -2136,7 +2145,7 @@ static void generate_reward_coefs(Drive *env, Agent *agent) {
         for (int i = 0; i < (int) (sizeof(random_coefs) / sizeof(random_coefs[0])); i++) {
             int c = random_coefs[i];
             agent->reward_coefs[c]
-                = sample_uniform(&env->rng_state, REWARD_BOUNDS[c].min_val, REWARD_BOUNDS[c].max_val);
+                = sample_uniform(&env->rng_state, env->reward_sampling_min[c], env->reward_sampling_max[c]);
         }
         // pinned (GIGAFLOW v_goal); its draw above stays so the RNG stream is unchanged
         agent->reward_coefs[REWARD_COEF_GOAL_SPEED] = env->goal_speed;

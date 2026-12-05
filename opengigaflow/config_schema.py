@@ -238,6 +238,7 @@ class DriveEnvConfig:
     goal_heading_max_deg: float = _constrained_field(NONNEGATIVE_NUMBER_CONSTRAINT)
     reward_conditioning: bool = MISSING
     reward_randomization: bool = MISSING
+    reward_randomization_ranges: dict = field(default_factory=dict)
     reward_goal: float = _constrained_field(FINITE_NUMBER_CONSTRAINT)
     reward_collision: float = _constrained_field(FINITE_NUMBER_CONSTRAINT)
     reward_offroad: float = _constrained_field(FINITE_NUMBER_CONSTRAINT)
@@ -508,6 +509,12 @@ def _validate_cross_field_constraints(config, context):
 
     if env["reward_randomization"] and not env["reward_conditioning"]:
         _raise_config_error(context, "env.reward_randomization", "requires env.reward_conditioning")
+    from opengigaflow.ocean.drive.drive import reward_sampling_ranges_from_overrides
+
+    try:
+        reward_sampling_ranges_from_overrides(env["reward_randomization_ranges"])
+    except ValueError as exc:
+        _raise_config_error(context, "env.reward_randomization_ranges", str(exc))
     if env["goal_source"] in ("gt", "gt_map") and env["simulation_mode"] != "replay":
         _raise_config_error(context, "env.goal_source", f"'{env['goal_source']}' is only supported in replay mode")
     if env["stagger_first_episode"] and env["init_step"] + env["init_step_min_horizon"] > env["scenario_length"]:
