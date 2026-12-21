@@ -17,6 +17,7 @@ REPORTED_METRICS = (
     "drag_reduction_percent",
     "mean_abs_lift_coefficient",
     "mean_jet_speed_fraction",
+    "divergences_per_episode",
 )
 
 
@@ -28,18 +29,25 @@ def load_policy(checkpoint_path):
     return policy, checkpoint["config"]
 
 
-def run_controller(env, controller, episode_count, policy=None, feedback_gain=0.0, greedy=True):
+def run_controller(env, controller, episode_count, policy=None, feedback_gain=0.0, greedy=True, fixed_actions=None):
+    """fixed_actions holds one action level per jet, repeated in every env; returns metrics and the actions taken."""
     env.set_controller(controller, feedback_gain)
     observations = env.reset()
     env.pop_log()
+    taken = []
     for _ in range(episode_count * env.episode_steps):
-        if policy is None:
-            actions = np.zeros(env.agent_count, dtype=np.int32)
-        else:
+        actions = np.zeros(env.agent_count, dtype=np.int32)
+        if fixed_actions is not None:
+            actions = np.tile(fixed_actions, env.env_count)
+        if policy is not None:
             with torch.no_grad():
                 actions = policy.act(torch.from_numpy(observations), greedy=greedy)[0].numpy()
         observations, _, _ = env.step(actions)
-    return summarize_log(env.pop_log())
+        taken.append(actions.reshape(env.env_count, env.jet_count))
+    metrics = summarize_log(env.pop_log())
+    taken = np.array(taken)
+    metrics["jet_action_time_std"] = float(taken.std(axis=0).mean())
+    return metrics, taken
 
 
 def format_table(rows):
@@ -63,7 +71,6 @@ def main(argv=None):
     parser.add_argument("--episode-steps", type=int, default=80)
     parser.add_argument("--episode-count", type=int, default=2)
     parser.add_argument("--thread-count", type=int, default=4)
-    parser.add_argument("--sample", dest="greedy", action="store_false")
     parser.add_argument("--output-json")
     args = parser.parse_args(argv)
     env = VortexFlowEnv(
@@ -82,17 +89,21 @@ def main(argv=None):
         thread_count=args.thread_count,
     )
     env.episode_steps = args.episode_steps
-    results = {"no control": run_controller(env, "zero", args.episode_count)}
+    results = {"no control": run_controller(env, "zero", args.episode_count)[0]}
     feedback = {
-        gain: run_controller(env, "lift_feedback", args.episode_count, feedback_gain=gain) for gain in FEEDBACK_GAINS
+        gain: run_controller(env, "lift_feedback", args.episode_count, feedback_gain=gain)[0] for gain in FEEDBACK_GAINS
     }
     best_gain = max(feedback, key=lambda gain: feedback[gain]["drag_reduction_percent"])
     results[f"lift feedback, best gain {best_gain:+.1f}"] = feedback[best_gain]
     if args.checkpoint:
         policy, _ = load_policy(args.checkpoint)
-        results["shared jet policy"] = run_controller(
-            env, "policy", args.episode_count, policy=policy, greedy=args.greedy
-        )
+        for mode, greedy in (("sampled", False), ("greedy", True)):
+            metrics, taken = run_controller(env, "policy", args.episode_count, policy=policy, greedy=greedy)
+            results[f"shared jet policy, {mode}"] = metrics
+            frozen_actions = np.rint(taken.mean(axis=(0, 1))).astype(np.int32)
+            results[f"its mean jet pattern held constant ({mode})"] = run_controller(
+                env, "policy", args.episode_count, fixed_actions=frozen_actions
+            )[0]
     print(
         "Reynolds levels:",
         ", ".join(f"Re {level['reynolds']:.0f}: Cd {level['drag_ref']:.3f}" for level in env.levels()),

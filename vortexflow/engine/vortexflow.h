@@ -47,7 +47,8 @@
 #define JET_MAX_SPEED (0.5f * MEAN_INFLOW_SPEED)
 #define DIVERGENCE_SPEED 0.35f
 #define DIVERGENCE_PENALTY 10.0f
-#define FIRST_JET_ANGLE_DEG 90.0f
+#define TOP_JET_CENTER_DEG 90.0f
+#define BOTTOM_JET_CENTER_DEG 270.0f
 
 #define RING_RADIUS_COUNT 2
 #define RING_ANGLE_COUNT 8
@@ -161,7 +162,7 @@ static inline float force_to_coefficient(float force) {
 
 static int vortex_batch_validate_config(const VortexBatch *batch) {
     int counts_ok = batch->env_count > 0 && batch->env_count <= MAX_ENV_COUNT && batch->jet_count >= MIN_JETS &&
-                    batch->jet_count <= MAX_JETS && batch->level_count > 0 && batch->level_count <= MAX_REYNOLDS_LEVELS;
+                    batch->jet_count <= MAX_JETS && batch->jet_count % 2 == 0 && batch->level_count > 0 && batch->level_count <= MAX_REYNOLDS_LEVELS;
     int steps_ok = batch->warmup_average_steps > 0 && batch->warmup_steps >= batch->warmup_average_steps &&
                    batch->warmup_steps <= MAX_WARMUP_STEPS && batch->action_interval > 0 &&
                    batch->action_interval <= MAX_ACTION_INTERVAL && batch->episode_steps > 0 &&
@@ -264,8 +265,12 @@ static void build_probes(VortexBatch *batch) {
 }
 
 static int vortex_batch_build_geometry(VortexBatch *batch) {
+    // jets sit side by side on the top and bottom arcs, blowing across the flow so they produce no streamwise thrust
+    int jets_per_side = batch->jet_count / 2;
     for (int jet_idx = 0; jet_idx < batch->jet_count; jet_idx++) {
-        float angle_deg = FIRST_JET_ANGLE_DEG + 360.0f * (float) jet_idx / (float) batch->jet_count;
+        int side_idx = jet_idx % jets_per_side;
+        float center_deg = jet_idx < jets_per_side ? TOP_JET_CENTER_DEG : BOTTOM_JET_CENTER_DEG;
+        float angle_deg = center_deg + ((float) side_idx - 0.5f * (float) (jets_per_side - 1)) * JET_ARC_DEG;
         batch->jet_angle_rad[jet_idx] = angle_deg * PI_F / 180.0f;
     }
     mark_cells(batch);
