@@ -52,7 +52,34 @@ On macOS, OpenMP comes from Homebrew (`brew install libomp`); `setup.py` links i
 
 ## Results
 
-RESULTS_PLACEHOLDER
+Fixed-seed benchmark (`python -m vortexflow.evaluate`): 16 flows, Reynolds 80/100/120, 2 episodes of 80 actions
+(4000 lattice steps, 8 shedding periods) each, reward weights fixed at 1. The policy trained for 100 PPO updates
+(2M jet transitions, 32 min on 4 CPU cores). Drag reduction is against each flow's own uncontrolled mean drag.
+
+![Uncontrolled wake (top) and the shared jet policy (bottom) at Re 100](wake.gif)
+
+| controller | drag reduction | mean \|lift\| | jet speed (fraction of max) | diverged episodes |
+|---|---|---|---|---|
+| no control | 0.0% | 0.63 | 0.00 | 0 |
+| lift feedback, best of 8 gains (−1) | 19.9% | **6.27** | 0.99 | 3.1% |
+| shared jet policy, sampled actions | 19.7% | 0.59 | 0.67 | 0 |
+| shared jet policy, greedy actions | **22.1%** | 0.56 | 0.76 | 0 |
+| greedy policy's mean jet pattern, held constant | 19.3% | 0.56 | 0.75 | 0 |
+
+Reading:
+
+- The policy cuts drag by about a fifth and calms the wake: lift stops swinging (its standard deviation drops from
+  about 0.6 to 0.2) and settles at a small steady offset of about 0.5. The animation shows the vortex street pushed
+  downstream and weakened.
+- **Most of the gain is a steady jet pattern.** Holding the policy's average command per jet constant keeps 19.3
+  of its 22.1 points. On each side some jets blow and their neighbours suck; only the 100° jet varies much in time.
+  Closed-loop reaction adds about 3 points.
+- The tuned lift-feedback controller matches the drag number only by saturating the jets on one side, which makes
+  the cylinder act as if it were spinning: ten times the lift, and 3% of its episodes break the solver.
+- Jet momentum pushes the cylinder directly where a jet faces partly downstream (60° and 300°). A rough estimate of
+  that share is 0.04 in drag coefficient, 1–2 of the 22 points.
+- Rabault et al. report 8% with 2 small jets at Re 100. These jets are larger (up to half the inflow speed, 8 of
+  them covering 160° of the surface), so the numbers are not comparable.
 
 ## What went wrong on the way
 
@@ -64,8 +91,9 @@ RESULTS_PLACEHOLDER
   was halved and the divergence guard added, so a policy that finds this trick is penalized instead of crashing.
 - **Jets facing up- and downstream.** The first layout spread 8 jets evenly round the cylinder. The policy held
   nearly constant commands and blew hard from the front and rear jets, where blowing pushes on the cylinder
-  directly. The reported 24–33% drag reduction was not trustworthy, so the jets now sit on the top and bottom
-  arcs (60–120° and 240–300°), blowing across the flow as in Rabault et al.
+  directly; greedy play also broke the solver in 37% of episodes, and those intervals were left out of the drag
+  average. The reported 24–33% drag reduction was not trustworthy, so the jets now sit on the top and bottom arcs
+  (60–120° and 240–300°), blowing across the flow as in Rabault et al., and divergences are reported.
 
 ## Limitations
 
