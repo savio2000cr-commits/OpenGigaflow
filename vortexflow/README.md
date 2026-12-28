@@ -45,6 +45,8 @@ export PYTHONPATH=$PWD
 python -m pytest vortexflow/tests
 python -m vortexflow.train --run-dir runs/vortex --total-updates 100
 python -m vortexflow.evaluate --checkpoint runs/vortex/policy.pt
+python -m vortexflow.train --run-dir runs/vortex_wide --reynolds-min 60 --reynolds-max 180 --level-count 7
+python -m vortexflow.reynolds_sweep --checkpoints runs/vortex/policy.pt runs/vortex_wide/policy.pt --hide-reynolds
 python -m vortexflow.render --output wake.gif --checkpoint runs/vortex/policy.pt
 ```
 
@@ -81,6 +83,39 @@ Reading:
 - Rabault et al. report 8% with 2 small jets at Re 100. These jets are larger (up to half the inflow speed, 8 of
   them covering 160° of the surface), so the numbers are not comparable.
 
+## Reynolds number
+
+The policy observes the Reynolds number, and every training episode draws one of the configured levels. To test
+whether training across Reynolds numbers helps, a second policy was trained on 7 levels from Re 60 to 180 with the
+same budget (100 updates, 2M transitions, 31 min), and `vortexflow.reynolds_sweep` ran both on Reynolds numbers
+neither was trained on (greedy, 8 flows × 2 episodes per value). The solver stayed stable at every value from
+Re 40 to 200, with and without control.
+
+| Re | uncontrolled Cd | trained on Re 80–120: drag reduction, mean \|Cl\| | trained on Re 60–180: drag reduction, mean \|Cl\| | Re 60–180, Re input hidden |
+|---|---|---|---|---|
+| 50 | 3.97 | 10.8%, 0.58 | 10.8%, 0.12 | 10.8% |
+| 70 | 3.66 | 15.3%, 0.64 | 15.9%, 0.17 | 15.9% |
+| 90 | 3.52 | 20.0%, 0.58 | 20.3%, 0.19 | 20.3% |
+| 110 | 3.47 | 24.0%, 0.51 | 23.6%, 0.20 | 23.5% |
+| 130 | 3.46 | 27.7%, 0.52 | 26.8%, 0.25 | 27.0% |
+| 150 | 3.49 | 31.3%, 0.55 | 29.5%, 0.32 | 30.1% |
+| 170 | 3.51 | 33.8%, 0.57 | 31.8%, 0.34 | 32.3% |
+| 190 | 3.53 | 35.4%, 0.60 | 33.4%, 0.41 | 34.2% |
+| 200 | 3.55 | 35.8%, 0.63 | 33.9%, 0.45 | 34.7% |
+
+Reading:
+
+- **The narrow policy already generalizes.** Trained only on Re 80–120, it works from Re 50 to 200 with no
+  divergence, extrapolating more than 3× beyond its training range.
+- **Wide-range training did not raise drag reduction.** It is equal up to Re 110 and 1–2 points lower above.
+- **It did learn steadier control.** Its lift fluctuates 2–5× less: it suppresses vortex shedding instead of only
+  pushing the wake. That matters where lift oscillation causes vibration.
+- **Neither uses the Reynolds number.** Fixing the input at Re 100 changes the result by under 1 point. The
+  velocity probes already show the flow state, so the input is redundant here.
+- Drag reduction grows with Reynolds number because the jets are a fixed fraction of the inflow speed while viscous
+  damping falls. At the high end 12 cells per diameter under-resolve the thinner shear layers, and real cylinder
+  wakes turn 3D near Re 190, so treat Re above 150 as a stress test, not physics.
+
 ## What went wrong on the way
 
 - **Two-relaxation-time collision blew up.** At this viscosity its second relaxation time is very long, so pressure
@@ -97,7 +132,7 @@ Reading:
 
 ## Limitations
 
-- 2D, laminar, Reynolds 80–120, 12 cells per diameter. Real applications are 3D and turbulent, which needs GPUs.
+- 2D, laminar, trained on Reynolds 80–120 (and 60–180), 12 cells per diameter. Real applications are 3D and turbulent, which needs GPUs.
 - The momentum-exchange force includes the jets' own momentum flux. With jets blowing across the flow the
   streamwise part is small but not zero (up to cos 60° = 0.5 of a jet's flux at the arc ends).
-- One training run with one seed on 4 CPU cores.
+- One training run per Reynolds range, one seed each, on 4 CPU cores.

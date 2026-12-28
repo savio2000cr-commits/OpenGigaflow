@@ -4,6 +4,7 @@ from vortexflow import _engine
 
 
 OBS_SIZE = _engine.OBS_SIZE
+OBS_JET_OFFSET = _engine.OBS_JET_OFFSET
 ACTION_LEVEL_COUNT = _engine.ACTION_LEVEL_COUNT
 GRID_NX = _engine.GRID_NX
 GRID_NY = _engine.GRID_NY
