@@ -18,8 +18,9 @@
 #define CONTROLLER_POLICY 0
 #define CONTROLLER_STRAIGHT 1
 #define CONTROLLER_RULE_BASED 2
-#define CONTROLLER_REPLAY 3
-#define CONTROLLER_COUNT 4
+#define CONTROLLER_SBMPC 3
+#define CONTROLLER_REPLAY 4
+#define CONTROLLER_COUNT 5
 
 #define ROLE_NONE 0
 #define ROLE_GIVE_WAY 1
@@ -104,6 +105,23 @@
 #define RULE_EXTREMIS_RUDDER_LEVEL 0
 #define RULE_MAX_HOLD_STEPS 60
 
+#define SBMPC_SPEED_LEVEL_COUNT 3
+#define SBMPC_KEEP_CANDIDATE (COURSE_LEVEL_COUNT * SBMPC_SPEED_LEVEL_COUNT)
+#define SBMPC_CANDIDATE_COUNT (SBMPC_KEEP_CANDIDATE + 1)
+#define SBMPC_HORIZON_S 600.0f
+#define SBMPC_SAFE_DISTANCE_M 600.0f
+#define SBMPC_TIME_DECAY_S 120.0f
+#define SBMPC_HAZARD_LOOKAHEAD_M 1500.0f
+#define SBMPC_SPEED_DEADBAND_MPS 0.25f
+#define SBMPC_COLLISION_COST 40.0f
+#define SBMPC_HAZARD_COST 20.0f
+#define SBMPC_PORT_TURN_COST 1.0f
+#define SBMPC_CROSS_AHEAD_COST 1.0f
+#define SBMPC_STAND_ON_COST 1.0f
+#define SBMPC_COURSE_COST 1.0f
+#define SBMPC_SPEED_COST 0.5f
+#define SBMPC_CHANGE_COST 0.1f
+
 #define OBS_RANGE_M 6000.0f
 #define PARTNER_SLOT_COUNT 12
 #define PARTNER_FEATURE_COUNT 14
@@ -157,6 +175,8 @@ typedef struct {
     int rule_holding;
     int rule_hold_steps;
     float rule_hold_heading_rad;
+    int sbmpc_prev_candidate;
+    int expert_action;
 } Ship;
 
 typedef struct {
@@ -216,6 +236,7 @@ typedef struct {
     const int32_t *actions;
     float *rewards;
     uint8_t *terminals;
+    int32_t *expert_actions;
 } SeaBatch;
 
 static inline float wrap_angle(float angle_rad) {
@@ -317,6 +338,7 @@ static void reset_ship_motion(Ship *ship, float heading_rad, float speed_mps) {
     ship->episode_steps = 0;
     ship->episode_return = 0.0f;
     ship->rule_holding = 0;
+    ship->sbmpc_prev_candidate = SBMPC_KEEP_CANDIDATE;
 }
 
 // best of MAX_SPAWN_ATTEMPTS by clearance; dense configs settle for the roomiest spot found
@@ -584,6 +606,151 @@ static int rule_based_action(const SeaBatch *batch, const SeaEnv *env, Ship *shi
     return rudder_level_for_heading(ship, desired_heading_rad) * SPEED_ACTION_COUNT + speed_action;
 }
 
+static float sbmpc_turn_seconds(const Ship *ship, float heading_change_rad) {
+    float turn_rate_radps = ship->nomoto_k_per_s * ship->speed_mps / ship->max_speed_mps * MAX_RUDDER_DEG * DEG_TO_RAD;
+    return fminf(SBMPC_HORIZON_S, fabsf(heading_change_rad) / turn_rate_radps + ship->nomoto_t_s);
+}
+
+static int point_outside_world(const SeaBatch *batch, float x_m, float y_m, float margin_m) {
+    float world_size_m = batch->world_size_m;
+    return x_m < margin_m || y_m < margin_m || x_m > world_size_m - margin_m || y_m > world_size_m - margin_m;
+}
+
+// checks the turn's end point, then a lookahead along the candidate heading from there
+static int heading_leads_to_hazard(const SeaBatch *batch, const SeaEnv *env, const Ship *ship, float heading_rad) {
+    float heading_change_rad = wrap_angle(heading_rad - ship->heading_rad);
+    float turn_distance_m = ship->speed_mps * sbmpc_turn_seconds(ship, heading_change_rad);
+    float chord_heading_rad = ship->heading_rad + 0.5f * heading_change_rad;
+    float turn_end_x_m = ship->x_m + turn_distance_m * cosf(chord_heading_rad);
+    float turn_end_y_m = ship->y_m + turn_distance_m * sinf(chord_heading_rad);
+    float forward_x = cosf(heading_rad);
+    float forward_y = sinf(heading_rad);
+    float ahead_x_m = turn_end_x_m + SBMPC_HAZARD_LOOKAHEAD_M * forward_x;
+    float ahead_y_m = turn_end_y_m + SBMPC_HAZARD_LOOKAHEAD_M * forward_y;
+    int goal_far = ship->goal_distance_m > SBMPC_HAZARD_LOOKAHEAD_M;
+    int blocked = point_outside_world(batch, turn_end_x_m, turn_end_y_m, 0.0f) ||
+                  (goal_far && point_outside_world(batch, ahead_x_m, ahead_y_m, SPAWN_MARGIN_M));
+    for (int island_idx = 0; island_idx < env->island_count; island_idx++) {
+        const Island *island = &env->islands[island_idx];
+        float dx = island->x_m - turn_end_x_m;
+        float dy = island->y_m - turn_end_y_m;
+        float ahead_m = dx * forward_x + dy * forward_y;
+        float lateral_m = forward_x * dy - forward_y * dx;
+        float clearance_m = island->radius_m + ISLAND_CLEARANCE_M + ship->length_m;
+        blocked |= hypotf(dx, dy) < clearance_m;
+        blocked |= ahead_m > 0.0f && ahead_m < SBMPC_HAZARD_LOOKAHEAD_M + island->radius_m && fabsf(lateral_m) < clearance_m;
+    }
+    return blocked;
+}
+
+static float clamped_cpa_m(float dx_m, float dy_m, float dvx_mps, float dvy_mps, float max_time_s, float *tcpa_s) {
+    float relative_speed_sq = fmaxf(dvx_mps * dvx_mps + dvy_mps * dvy_mps, MIN_RELATIVE_SPEED_SQ);
+    *tcpa_s = fmaxf(0.0f, fminf(max_time_s, -(dx_m * dvx_mps + dy_m * dvy_mps) / relative_speed_sq));
+    return hypotf(dx_m + dvx_mps * *tcpa_s, dy_m + dvy_mps * *tcpa_s);
+}
+
+static float sbmpc_proximity_cost(float dcpa_m, float tcpa_s) {
+    return fmaxf(0.0f, 1.0f - dcpa_m / SBMPC_SAFE_DISTANCE_M) * SBMPC_TIME_DECAY_S / (SBMPC_TIME_DECAY_S + tcpa_s);
+}
+
+// own ship turns along the chord at its full-rudder rate, then holds the candidate; others keep course and speed
+static float sbmpc_traffic_cost(const SeaBatch *batch, const SeaEnv *env, int ship_idx, float heading_rad, float speed_mps) {
+    const Ship *ship = &env->ships[ship_idx];
+    float heading_change_rad = wrap_angle(heading_rad - ship->heading_rad);
+    float turn_s = sbmpc_turn_seconds(ship, heading_change_rad);
+    float chord_heading_rad = ship->heading_rad + 0.5f * heading_change_rad;
+    float turn_vx = ship->speed_mps * cosf(chord_heading_rad);
+    float turn_vy = ship->speed_mps * sinf(chord_heading_rad);
+    float own_vx = speed_mps * cosf(heading_rad);
+    float own_vy = speed_mps * sinf(heading_rad);
+    float collision_cost = 0.0f;
+    int port_turn = 0;
+    int crosses_ahead = 0;
+    for (int other_idx = 0; other_idx < batch->ships_per_env; other_idx++) {
+        const Ship *other = &env->ships[other_idx];
+        if (other_idx == ship_idx || !other->active) {
+            continue;
+        }
+        float other_forward_x = cosf(other->heading_rad);
+        float other_forward_y = sinf(other->heading_rad);
+        float other_vx = other->speed_mps * other_forward_x;
+        float other_vy = other->speed_mps * other_forward_y;
+        float dx = other->x_m - ship->x_m;
+        float dy = other->y_m - ship->y_m;
+        float turn_tcpa_s;
+        float turn_dcpa_m = clamped_cpa_m(dx, dy, other_vx - turn_vx, other_vy - turn_vy, turn_s, &turn_tcpa_s);
+        float after_dx = dx + (other_vx - turn_vx) * turn_s;
+        float after_dy = dy + (other_vy - turn_vy) * turn_s;
+        float after_tcpa_s;
+        float after_dcpa_m = clamped_cpa_m(after_dx, after_dy, other_vx - own_vx, other_vy - own_vy, SBMPC_HORIZON_S - turn_s, &after_tcpa_s);
+        collision_cost = fmaxf(collision_cost, sbmpc_proximity_cost(turn_dcpa_m, turn_tcpa_s));
+        collision_cost = fmaxf(collision_cost, sbmpc_proximity_cost(after_dcpa_m, turn_s + after_tcpa_s));
+        unsigned role = env->encounter_role[ship_idx][other_idx] & ROLE_MASK;
+        int gives_way = role == ROLE_GIVE_WAY || role == ROLE_HEAD_ON;
+        if (!gives_way || !pair_has_collision_risk(env, ship_idx, other_idx)) {
+            continue;
+        }
+        float course_change_rad = wrap_angle(heading_rad - env->encounter_start_heading_rad[ship_idx][other_idx]);
+        port_turn |= course_change_rad > PORT_TURN_TOLERANCE_DEG * DEG_TO_RAD;
+        float cpa_dx = after_dx + (other_vx - own_vx) * after_tcpa_s;
+        float cpa_dy = after_dy + (other_vy - own_vy) * after_tcpa_s;
+        float own_ahead_at_cpa_m = -(cpa_dx * other_forward_x + cpa_dy * other_forward_y);
+        crosses_ahead |= role == ROLE_GIVE_WAY && after_tcpa_s > 0.0f && own_ahead_at_cpa_m > 0.0f && after_dcpa_m < CROSS_AHEAD_RANGE_M;
+    }
+    return SBMPC_COLLISION_COST * collision_cost + SBMPC_PORT_TURN_COST * (float) port_turn +
+           SBMPC_CROSS_AHEAD_COST * (float) crosses_ahead;
+}
+
+// scenario-based MPC baseline: the policy's course offsets x three speeds, plus keeping course and speed
+static int sbmpc_action(const SeaBatch *batch, const SeaEnv *env, Ship *ship, int ship_idx) {
+    static const float course_offsets_deg[COURSE_LEVEL_COUNT] = {-90.0f, -45.0f, -20.0f, 0.0f, 20.0f, 45.0f, 90.0f};
+    static const float speed_fractions[SBMPC_SPEED_LEVEL_COUNT] = {0.4f, 0.7f, 1.0f};
+    float goal_bearing_rad = atan2f(ship->goal_y_m - ship->y_m, ship->goal_x_m - ship->x_m);
+    float keep_heading_rad = ship->heading_rad;
+    float keep_speed_mps = ship->speed_target_mps;
+    int stands_on = 0;
+    for (int other_idx = 0; other_idx < batch->ships_per_env; other_idx++) {
+        unsigned role = env->encounter_role[ship_idx][other_idx] & ROLE_MASK;
+        int risky_stand_on = role == ROLE_STAND_ON && env->ships[other_idx].active &&
+                             pair_has_collision_risk(env, ship_idx, other_idx) && !pair_in_close_quarters(env, ship_idx, other_idx);
+        keep_heading_rad = risky_stand_on && !stands_on ? env->encounter_start_heading_rad[ship_idx][other_idx] : keep_heading_rad;
+        keep_speed_mps = risky_stand_on && !stands_on ? env->encounter_start_speed_mps[ship_idx][other_idx] : keep_speed_mps;
+        stands_on |= risky_stand_on;
+    }
+    int best_candidate = SBMPC_KEEP_CANDIDATE;
+    float best_cost = INFINITY;
+    float best_heading_rad = keep_heading_rad;
+    float best_speed_mps = keep_speed_mps;
+    for (int candidate = 0; candidate < SBMPC_CANDIDATE_COUNT; candidate++) {
+        int keeps_course = candidate == SBMPC_KEEP_CANDIDATE;
+        float heading_rad = keeps_course ? keep_heading_rad
+                                         : goal_bearing_rad + course_offsets_deg[candidate / SBMPC_SPEED_LEVEL_COUNT] * DEG_TO_RAD;
+        float speed_mps = keeps_course ? keep_speed_mps : speed_fractions[candidate % SBMPC_SPEED_LEVEL_COUNT] * ship->max_speed_mps;
+        float cost = sbmpc_traffic_cost(batch, env, ship_idx, heading_rad, speed_mps);
+        cost += SBMPC_HAZARD_COST * (float) heading_leads_to_hazard(batch, env, ship, heading_rad);
+        cost += SBMPC_STAND_ON_COST * (float) (stands_on && !keeps_course);
+        cost += SBMPC_COURSE_COST * (1.0f - cosf(heading_rad - goal_bearing_rad));
+        cost += SBMPC_SPEED_COST * (1.0f - speed_mps / ship->max_speed_mps);
+        cost += SBMPC_CHANGE_COST * (float) (candidate != ship->sbmpc_prev_candidate);
+        int better = cost < best_cost;
+        best_cost = better ? cost : best_cost;
+        best_candidate = better ? candidate : best_candidate;
+        best_heading_rad = better ? heading_rad : best_heading_rad;
+        best_speed_mps = better ? speed_mps : best_speed_mps;
+    }
+    ship->sbmpc_prev_candidate = best_candidate;
+    int speed_action = best_speed_mps > ship->speed_target_mps + SBMPC_SPEED_DEADBAND_MPS ? SPEED_ACTION_FASTER : SPEED_ACTION_HOLD;
+    speed_action = best_speed_mps < ship->speed_target_mps - SBMPC_SPEED_DEADBAND_MPS ? SPEED_ACTION_SLOWER : speed_action;
+    float best_offset_deg = wrap_angle(best_heading_rad - goal_bearing_rad) / DEG_TO_RAD;
+    int course_level = RUDDER_LEVEL_CENTER;
+    for (int level_idx = 0; level_idx < COURSE_LEVEL_COUNT; level_idx++) {
+        int closer = fabsf(course_offsets_deg[level_idx] - best_offset_deg) < fabsf(course_offsets_deg[course_level] - best_offset_deg);
+        course_level = closer ? level_idx : course_level;
+    }
+    ship->expert_action = course_level * SPEED_ACTION_COUNT + speed_action;
+    return rudder_level_for_heading(ship, best_heading_rad) * SPEED_ACTION_COUNT + speed_action;
+}
+
 static int straight_action(const SeaEnv *env, int ship_idx) {
     const Ship *ship = &env->ships[ship_idx];
     float goal_heading_rad = atan2f(ship->goal_y_m - ship->y_m, ship->goal_x_m - ship->x_m);
@@ -601,6 +768,9 @@ static void apply_actions(SeaBatch *batch, SeaEnv *env, const int32_t *env_actio
         action = ship->controller == CONTROLLER_POLICY ? policy_course_action(ship, action) : action;
         action = ship->controller == CONTROLLER_RULE_BASED ? rule_based_action(batch, env, ship, ship_idx) : action;
         action = ship->controller == CONTROLLER_STRAIGHT ? straight_action(env, ship_idx) : action;
+        action = ship->controller == CONTROLLER_SBMPC ? sbmpc_action(batch, env, ship, ship_idx) : action;
+        size_t agent_idx = (size_t) (env - batch->envs) * (size_t) batch->ships_per_env + (size_t) ship_idx;
+        batch->expert_actions[agent_idx] = ship->controller == CONTROLLER_SBMPC ? ship->expert_action : batch->expert_actions[agent_idx];
         int rudder_level = action / SPEED_ACTION_COUNT;
         int speed_action = action % SPEED_ACTION_COUNT;
         ship->rudder_target_rad = rudder_levels_deg[rudder_level] * DEG_TO_RAD;

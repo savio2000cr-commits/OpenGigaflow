@@ -17,6 +17,7 @@ CONTROLLERS = {
     "policy": _engine.CONTROLLER_POLICY,
     "straight": _engine.CONTROLLER_STRAIGHT,
     "rule_based": _engine.CONTROLLER_RULE_BASED,
+    "sbmpc": _engine.CONTROLLER_SBMPC,
 }
 
 
@@ -46,6 +47,7 @@ class SeaFlowEnv:
         self.actions = np.zeros(self.agent_count, dtype=np.int32)
         self.rewards = np.zeros(self.agent_count, dtype=np.float32)
         self.terminals = np.zeros(self.agent_count, dtype=np.uint8)
+        self.expert_actions = np.zeros(self.agent_count, dtype=np.int32)
         self._handle = _engine.create(
             env_count=env_count,
             ships_per_env=ships_per_env,
@@ -62,6 +64,7 @@ class SeaFlowEnv:
             actions=self.actions,
             rewards=self.rewards,
             terminals=self.terminals,
+            expert_actions=self.expert_actions,
         )
 
     def reset(self):

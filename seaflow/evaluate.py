@@ -12,7 +12,8 @@ from seaflow.env import SeaFlowEnv, summarize_log
 from seaflow.policy import SeaPolicy
 
 
-SELFPLAY_CONTROLLERS = ("straight", "rule_based", "policy")
+SELFPLAY_CONTROLLERS = ("straight", "rule_based", "sbmpc", "policy")
+BACKGROUND_CONTROLLERS = ("rule_based", "sbmpc")
 MIXED_ENV_MULTIPLIER = 4
 REPORTED_METRICS = (
     "collisions_per_ship_hour",
@@ -123,10 +124,11 @@ def main(argv=None):
     results = {"selfplay": {}, "mixed": {}, "replay": {}}
     for controller in controllers:
         results["selfplay"][controller] = run_selfplay(policy, args, controller, controller, args.env_count)[controller]
-    for controller in controllers:
-        results["mixed"][f"{controller} among rule_based"] = run_selfplay(
-            policy, args, controller, "rule_based", args.env_count * MIXED_ENV_MULTIPLIER
-        )[controller]
+    for background in BACKGROUND_CONTROLLERS:
+        for controller in controllers:
+            results["mixed"][f"{controller} among {background}"] = run_selfplay(
+                policy, args, controller, background, args.env_count * MIXED_ENV_MULTIPLIER
+            )[controller]
     scenario_paths = sorted(glob.glob(args.replay_glob)) if args.replay_glob else []
     for controller in controllers if scenario_paths else []:
         results["replay"][controller] = run_replay(policy, args, controller, scenario_paths)
@@ -134,7 +136,7 @@ def main(argv=None):
     print()
     print(
         format_table(
-            "Mixed: ship 0 of each env runs the controller, the rest are rule-based (ship 0 metrics)", results["mixed"]
+            "Mixed: ship 0 of each env runs the controller among background ships (ship 0 metrics)", results["mixed"]
         )
     )
     if results["replay"]:

@@ -10,7 +10,7 @@ from seaflow.env import DT_SECONDS, SeaFlowEnv
 from seaflow.evaluate import load_policy, policy_actions
 
 
-CONTROLLER_NAMES = ("policy", "straight", "rule_based", "replay")
+CONTROLLER_NAMES = ("policy", "straight", "rule_based", "sbmpc", "replay")
 
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>SeaFlow episode</title>
@@ -97,7 +97,7 @@ def encode_ship(ship):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Render one SeaFlow episode to HTML")
     parser.add_argument("--output", required=True)
-    parser.add_argument("--controller", default="rule_based", choices=("policy", "straight", "rule_based"))
+    parser.add_argument("--controller", default="rule_based", choices=("policy", "straight", "rule_based", "sbmpc"))
     parser.add_argument("--checkpoint")
     parser.add_argument("--ships", type=int, default=16)
     parser.add_argument("--steps", type=int, default=360)

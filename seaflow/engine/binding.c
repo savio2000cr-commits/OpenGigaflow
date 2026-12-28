@@ -5,7 +5,7 @@
 #include "seaflow.h"
 
 #define BATCH_CAPSULE_NAME "seaflow.SeaBatch"
-#define BUFFER_SLOT_COUNT 4
+#define BUFFER_SLOT_COUNT 5
 #define REPLAY_ARRAY_COUNT 4
 
 typedef struct {
@@ -65,15 +65,15 @@ static PyObject *py_create(PyObject *Py_UNUSED(self), PyObject *args, PyObject *
                                "ego_controller", "other_controller", "reward_conditioning", "max_islands",
                                "scenario_steps", "world_size_m",   "encounter_spawn_probability",
                                "observations",   "actions",        "rewards",        "terminals",
-                               NULL};
+                               "expert_actions", NULL};
     SeaBatch config = {0};
     unsigned long long seed;
-    PyObject *observations, *actions, *rewards, *terminals;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "iiKiiiiiiffOOOO", keywords, &config.env_count, &config.ships_per_env,
+    PyObject *observations, *actions, *rewards, *terminals, *expert_actions;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "iiKiiiiiiffOOOOO", keywords, &config.env_count, &config.ships_per_env,
                                      &seed, &config.mode, &config.ego_controller, &config.other_controller,
                                      &config.reward_conditioning, &config.max_islands, &config.scenario_steps,
                                      &config.world_size_m, &config.encounter_spawn_probability, &observations, &actions,
-                                     &rewards, &terminals)) {
+                                     &rewards, &terminals, &expert_actions)) {
         return NULL;
     }
     if (sea_batch_validate_config(&config) != SEAFLOW_OK) {
@@ -96,7 +96,9 @@ static PyObject *py_create(PyObject *Py_UNUSED(self), PyObject *args, PyObject *
     batch->actions = batch->observations ? acquire_buffer(handle, actions, agent_count * 4, "actions") : NULL;
     batch->rewards = batch->actions ? acquire_buffer(handle, rewards, agent_count * 4, "rewards") : NULL;
     batch->terminals = batch->rewards ? acquire_buffer(handle, terminals, agent_count, "terminals") : NULL;
-    if (batch->terminals == NULL) {
+    batch->expert_actions =
+        batch->terminals ? acquire_buffer(handle, expert_actions, agent_count * 4, "expert_actions") : NULL;
+    if (batch->expert_actions == NULL) {
         release_handle(handle);
         return NULL;
     }
@@ -385,6 +387,7 @@ PyMODINIT_FUNC PyInit__engine(void) {
                        PyModule_AddIntConstant(module, "CONTROLLER_POLICY", CONTROLLER_POLICY) == 0 &&
                        PyModule_AddIntConstant(module, "CONTROLLER_STRAIGHT", CONTROLLER_STRAIGHT) == 0 &&
                        PyModule_AddIntConstant(module, "CONTROLLER_RULE_BASED", CONTROLLER_RULE_BASED) == 0 &&
+                       PyModule_AddIntConstant(module, "CONTROLLER_SBMPC", CONTROLLER_SBMPC) == 0 &&
                        PyModule_AddIntConstant(module, "CONTROLLER_COUNT", CONTROLLER_COUNT) == 0 &&
                        PyModule_AddIntConstant(module, "ROLE_GIVE_WAY", ROLE_GIVE_WAY) == 0 &&
                        PyModule_AddIntConstant(module, "ROLE_STAND_ON", ROLE_STAND_ON) == 0 &&

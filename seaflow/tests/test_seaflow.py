@@ -128,6 +128,33 @@ def test_rule_based_baseline_collides_less_than_straight():
     assert rates["rule_based"] < 0.5 * rates["straight"]
 
 
+def test_sbmpc_baseline_is_safer_than_straight_and_reaches_more_goals_than_rule_based():
+    summaries = {}
+    for controller in ("straight", "rule_based", "sbmpc"):
+        env = SeaFlowEnv(
+            8, 16, seed=5, ego_controller=controller, other_controller=controller, reward_conditioning=False
+        )
+        env.reset()
+        for _ in range(720):
+            env.step(np.zeros(env.agent_count))
+        summaries[controller] = summarize_log(env.pop_log())
+    assert summaries["sbmpc"]["collisions_per_ship_hour"] < 0.5 * summaries["straight"]["collisions_per_ship_hour"]
+    assert summaries["sbmpc"]["goals_per_ship_hour"] > 2.0 * summaries["rule_based"]["goals_per_ship_hour"]
+
+
+def test_sbmpc_gives_way_to_starboard_in_a_head_on_encounter():
+    scenario = two_ship_scenario(5000.0, 4000.0, math.pi)
+    env = SeaFlowEnv(1, 2, seed=0, mode="replay", ego_controller="sbmpc", world_size_m=16000.0)
+    env.set_replay(0, scenario)
+    env.reset()
+    min_lateral_m = 0.0
+    for _ in range(60):
+        env.step(np.zeros(env.agent_count))
+        ego = env.env_state(0)["ships"][scenario["ego_idx"]]
+        min_lateral_m = min(min_lateral_m, ego["y_m"] - 4000.0)
+    assert min_lateral_m < -100.0
+
+
 def test_log_is_split_by_controller():
     env = SeaFlowEnv(4, 8, seed=2, ego_controller="straight", other_controller="rule_based")
     env.reset()
@@ -169,3 +196,14 @@ def test_ais_csv_round_trip(tmp_path):
     for _ in range(240):
         env.step(np.zeros(2))
     assert env.pop_log("rule_based")["ship_episodes"] == 1.0
+
+
+def test_sbmpc_exposes_expert_actions_in_the_policy_action_space():
+    env = SeaFlowEnv(2, 12, seed=4, ego_controller="sbmpc", other_controller="sbmpc")
+    env.reset()
+    seen = set()
+    for _ in range(200):
+        env.step(np.zeros(env.agent_count))
+        assert env.expert_actions.min() >= 0 and env.expert_actions.max() < ACTION_COUNT
+        seen.update(env.expert_actions.tolist())
+    assert len(seen) > ACTION_COUNT // 2
